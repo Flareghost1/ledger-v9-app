@@ -20,7 +20,7 @@ def _L(txns):
 def test_capital_gains_sample_2026(sample_ledger):
     cg = T.capital_gains(sample_ledger, 2026)
     assert cg["n_sells"] == 1
-    assert cg["realized_pnl"] == pytest.approx(1_147_995)
+    assert cg["realized_pnl"] == pytest.approx(1_308_825)
     assert cg["deduct"] == 2_500_000
     assert cg["taxable"] == 0       # 250만 공제 이하
     assert cg["tax"] == 0
@@ -44,17 +44,17 @@ def _us_trades(txn, *sells):
 def test_capital_gains_netting_deduction_and_rate(txn):
     L = _L(_us_trades(txn,
         txn(txn_id="1", date="2026-03-02", account="A", asset_id="AAA", asset_class="US_STOCK",
-            type="SELL", qty=50, price=200, ccy="USD", fx=1400, amount_ccy=10_000),   # +7,000,000
+            type="SELL", qty=50, price=200, ccy="USD", fx=1400, amount_ccy=10_000),   # 14,000,000 − 6,500,000
         txn(txn_id="2", date="2026-04-02", account="A", asset_id="AAA", asset_class="US_STOCK",
-            type="SELL", qty=10, price=50, ccy="USD", fx=1400, amount_ccy=500),       # −700,000
+            type="SELL", qty=10, price=50, ccy="USD", fx=1400, amount_ccy=500),       # 700,000 − 1,300,000
         txn(txn_id="3", date="2026-04-02", account="A", asset_id="KKK", asset_class="KR_STOCK",
             type="SELL", qty=10, price=90_000, amount_ccy=900_000),                  # 국내주식 → 제외
     ))
     cg = T.capital_gains(L, 2026)
     assert cg["n_sells"] == 2
-    assert cg["realized_pnl"] == pytest.approx(6_300_000)
-    assert cg["taxable"] == pytest.approx(3_800_000)
-    assert cg["tax"] == pytest.approx(836_000)       # 22%
+    assert cg["realized_pnl"] == pytest.approx(6_900_000)
+    assert cg["taxable"] == pytest.approx(4_400_000)
+    assert cg["tax"] == pytest.approx(968_000)       # 22%
 
 
 def test_capital_gains_net_loss_no_negative_tax(txn):
@@ -63,7 +63,8 @@ def test_capital_gains_net_loss_no_negative_tax(txn):
             type="SELL", qty=10, price=50, ccy="USD", fx=1400, amount_ccy=500),
     ))
     cg = T.capital_gains(L, 2026)
-    assert cg["realized_pnl"] == pytest.approx(-700_000)
+    # 달러 기준으론 −$500 손실, 원화로는 환율 상승분이 일부 상쇄: 700,000 − 1,300,000
+    assert cg["realized_pnl"] == pytest.approx(-600_000)
     assert cg["taxable"] == 0 and cg["tax"] == 0
 
 
@@ -75,18 +76,32 @@ def test_capital_gains_settle_date_decides_tax_year(txn):
     assert T.capital_gains(L, 2026)["n_sells"] == 0
     cg27 = T.capital_gains(L, 2027)
     assert cg27["n_sells"] == 1
-    assert cg27["tax"] == pytest.approx((7_000_000 - 2_500_000) * 0.22)
+    assert cg27["tax"] == pytest.approx((7_500_000 - 2_500_000) * 0.22)
     assert len(cg27["year_boundary_warnings"]) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="⚠️ 의심: 취득가액을 매도일 환율로 환산 중 — 세법상 취득일 환율 적용 필요")
-def test_capital_gains_should_use_acquisition_fx(txn):
+def test_capital_gains_uses_acquisition_fx(txn):
+    """취득가액은 취득일 환율, 양도가액은 매도일 환율 — 환차익도 과세 대상."""
     L = _L(_us_trades(txn,
         txn(txn_id="1", date="2026-03-02", account="A", asset_id="AAA", asset_class="US_STOCK",
             type="SELL", qty=50, price=200, ccy="USD", fx=1400, amount_ccy=10_000),
     ))
     # 양도가액 50×200×1400 = 14,000,000 / 취득가액 50×100×1300 = 6,500,000 → 7,500,000
     assert T.capital_gains(L, 2026)["realized_pnl"] == pytest.approx(7_500_000)
+
+
+def test_capital_gains_mixed_fx_lots_use_average_krw_cost(txn):
+    """환율이 다른 두 로트 → 원화 평균취득가(이동평균)로 계산."""
+    L = _L([
+        txn(txn_id="1", date="2026-01-02", account="A", asset_id="AAA", asset_class="US_STOCK",
+            type="OPEN_POS", qty=10, price=100, ccy="USD", fx=1300),          # 1,300,000
+        txn(txn_id="2", date="2026-02-02", account="A", asset_id="AAA", asset_class="US_STOCK",
+            type="BUY", qty=10, price=100, ccy="USD", fx=1500),               # 1,500,000
+        txn(txn_id="3", date="2026-03-02", account="A", asset_id="AAA", asset_class="US_STOCK",
+            type="SELL", qty=10, price=100, ccy="USD", fx=1450, amount_ccy=1000),
+    ])
+    # 1,450,000 − (2,800,000/20 × 10 = 1,400,000)
+    assert T.capital_gains(L, 2026)["realized_pnl"] == pytest.approx(50_000)
 
 
 # ── §4.4 금융소득 ──

@@ -67,8 +67,8 @@ def test_sample_realized_qqq(sample_ledger):
     assert len(sample_ledger.realized) == 1
     r = sample_ledger.realized[0]
     assert (r["asset_id"], r["qty"], r["avg"], r["fx"]) == ("QQQ", 10, 480, 1435)
-    # 현재 동작: (560−480)×10×1435 − fee 5 = 1,147,995  ← 아래 xfail 참고(수수료 단위 문제)
-    assert r["pnl_krw"] == pytest.approx(1_147_995)
+    # 양도가액 560×10×1435 = 8,036,000 − 취득가액 480×10×1400 = 6,720,000 − 수수료 $5×1435 = 7,175
+    assert r["pnl_krw"] == pytest.approx(1_308_825)
 
 
 # ── 합성 원장: 이동평균 단가 ──
@@ -170,9 +170,13 @@ def test_missing_fx_never_falls_back_to_one(txn):
     assert p["has_todo"] is True
 
 
-# ── 의심 동작: 고쳐지면 XPASS로 알려준다 ──
-@pytest.mark.xfail(strict=True, reason="⚠️ 의심: USD 매도 수수료(fee=$5)를 환율 없이 원화 5원으로 차감 중")
-def test_sell_fee_in_foreign_ccy_should_be_converted(sample_ledger):
-    r = sample_ledger.realized[0]
-    # 기대: 1,148,000 − 5×1435(=7,175) = 1,140,825
-    assert r["pnl_krw"] == pytest.approx(1_140_825)
+def test_sell_fee_and_tax_in_foreign_ccy_are_converted(txn):
+    """USD 매도의 fee/tax는 달러 단위 → 매도일 환율로 원화 환산해 차감한다."""
+    L = _L([
+        txn(txn_id="1", date="2026-01-02", account="A", asset_id="AAA", asset_class="US_STOCK",
+            type="OPEN_POS", qty=10, price=100, ccy="USD", fx=1400),
+        txn(txn_id="2", date="2026-02-02", account="A", asset_id="AAA", asset_class="US_STOCK",
+            type="SELL", qty=10, price=100, ccy="USD", fx=1400, amount_ccy=1000, fee=5, tax=1),
+    ])
+    assert L.realized[0]["pnl_krw"] == pytest.approx(-6 * 1400)
+    assert L.cash[("본인", "A", "USD")] == pytest.approx(994)

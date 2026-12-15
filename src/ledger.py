@@ -253,7 +253,12 @@ class Ledger:
                     avg_krw = P["cost_krw"] / P["qty"]
                     sell_q = min(qty, P["qty"])
                     if typ == "SELL":
-                        pnl = (price - avg_native) * sell_q * fx - fee - tax
+                        # 원화 실현손익 = 양도가액(매도일 환율) − 취득가액(취득일 환율 기준 원가) − 비용.
+                        # · 취득가액은 매도일 환율이 아니라 로트별 취득일 환율로 쌓아온 cost_krw의
+                        #   평균(avg_krw)을 쓴다 — 해외주식 양도세는 환차손익까지 포함해 계산하기 때문.
+                        # · fee/tax는 거래통화(ccy) 단위로 기록되므로 매도일 환율로 원화 환산한다
+                        #   (USD 수수료 $5를 5원으로 빼던 오류 수정, 2026-12-15).
+                        pnl = price * sell_q * fx - avg_krw * sell_q - (fee + tax) * fx
                         P["realized_krw"] += pnl
                         realized.append(dict(date=t["date"], settle_date=t.get("settle_date") or t["date"],
                                              owner=owner, account=acct, asset_id=aid, asset_class=acls,
