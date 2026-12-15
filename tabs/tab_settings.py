@@ -10,6 +10,26 @@ import gdrive_sync as GDRIVE
 import ips as IPS
 
 
+_OI_COLS = ["year", "category", "amount_krw", "note"]
+
+
+def _normalize_other_income(df):
+    """data_editor의 열 타입(숫자·선택·텍스트)에 맞게 dtype을 고정한다.
+    빈 칸만 있는 열(예: 메모를 비우고 저장)은 pandas가 float(NaN)로 읽어서
+    TextColumn/SelectboxColumn과 타입이 안 맞아 StreamlitAPIException이 난다."""
+    df = df.copy()
+    for c in _OI_COLS:
+        if c not in df.columns:
+            df[c] = pd.NA
+    df = df[_OI_COLS]
+    df["year"] = pd.to_numeric(df["year"], errors="coerce").round().astype("Int64")
+    amt = df["amount_krw"].astype(str).str.replace(",", "", regex=False)
+    df["amount_krw"] = pd.to_numeric(amt, errors="coerce").round().astype("Int64")
+    for c in ("category", "note"):
+        df[c] = df[c].astype("string").fillna("")
+    return df.reset_index(drop=True)
+
+
 def render(ctx):
     L, SETTINGS = ctx.L, ctx.SETTINGS
     st.markdown("#### ⚙️ 설정")
@@ -21,9 +41,10 @@ def render(ctx):
                "어떤 소득 변화든 이 표 하나로 대응합니다. 미입력 연도는 0으로 처리(경고 표시).")
     oi_path = PROFILE.data_dir() / "other_income.csv"
     try:
-        oi_df = pd.read_csv(oi_path, encoding="utf-8-sig", dtype={"year": "Int64"})
+        oi_df = pd.read_csv(oi_path, encoding="utf-8-sig")
     except Exception:
-        oi_df = pd.DataFrame(columns=["year", "category", "amount_krw", "note"])
+        oi_df = pd.DataFrame(columns=_OI_COLS)
+    oi_df = _normalize_other_income(oi_df)
     oi_edited = st.data_editor(
         oi_df, num_rows="dynamic", width="stretch", key="oi_editor",
         column_config={
@@ -33,7 +54,7 @@ def render(ctx):
             "note": st.column_config.TextColumn("메모"),
         })
     if st.button("💾 종합소득 저장", key="oi_save"):
-        clean = oi_edited.dropna(subset=["year", "amount_krw"])
+        clean = _normalize_other_income(oi_edited.dropna(subset=["year", "amount_krw"]))
         clean.to_csv(oi_path, index=False, encoding="utf-8-sig")
         GDRIVE.autopush_toast("other_income.csv")
         st.success(f"저장 완료 ({len(clean)}행). 세금리포트에 즉시 반영됩니다.")
