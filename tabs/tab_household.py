@@ -30,20 +30,35 @@ def _upload_section(book, rules):
     st.caption("은행 거래내역 또는 신용카드 이용내역 파일(xls·xlsx·csv)을 그대로 올리세요. "
                "분류는 자동으로 추천되고, 표에서 바꾼 분류는 기억해 두었다가 다음 업로드부터 그대로 추천합니다. "
                "이미 저장한 거래는 자동으로 건너뜁니다.")
-    up = st.file_uploader("은행/카드 내역 파일", type=["xls", "xlsx", "csv"], key="hh_upload")
-    if up is None:
+    ups = st.file_uploader("은행/카드 내역 파일 (여러 개 한꺼번에 가능)", type=["xls", "xlsx", "csv"],
+                           key="hh_upload", accept_multiple_files=True)
+    if not ups:
         return
-    source = st.text_input("출처 이름", value=H.guess_source(up.name), key=f"hh_src_{up.name}",
-                           help="예: 신한은행, 현대카드. 같은 거래의 중복 판별에도 쓰입니다.")
-    try:
-        parsed = H.parse_statement(up.getvalue(), up.name, source=source)
-    except Exception as e:
-        st.error(f"파일을 읽지 못했습니다: {e}")
-        return
-    new = H.merge_new(book, parsed)
-    skipped = len(parsed) - len(new)
+    up_key = str(abs(hash(tuple(u.name for u in ups))))
+    if len(ups) == 1:
+        sources = [st.text_input("출처 이름", value=H.guess_source(ups[0].name), key=f"hh_src_{up_key}",
+                                 help="예: 신한은행, 현대카드. 같은 거래의 중복 판별에도 쓰입니다.")]
+    else:
+        sources = [H.guess_source(u.name) for u in ups]
+        st.caption("출처: " + ", ".join(sorted(set(sources))))
+    new = pd.DataFrame(columns=H.COLS)
+    total, failed = 0, []
+    for u, src in zip(ups, sources):
+        try:
+            parsed = H.parse_statement(u.getvalue(), u.name, source=src)
+        except Exception as e:
+            failed.append(f"{u.name}: {e}")
+            continue
+        total += len(parsed)
+        # 이미 저장된 거래 + 이번에 함께 올린 다른 파일의 거래와 겹치는 것은 뺀다
+        fresh = H.merge_new(pd.concat([book, new], ignore_index=True), parsed)
+        new = pd.concat([new, fresh], ignore_index=True)
+    for f in failed:
+        st.error(f"파일을 읽지 못했습니다 — {f}")
+    skipped = total - len(new)
     if new.empty:
-        st.info(f"{len(parsed)}건 모두 이미 가계부에 있습니다.")
+        if total:
+            st.info(f"{total}건 모두 이미 가계부에 있습니다.")
         return
     new = H.apply_suggestions(new, rules)
 
@@ -59,7 +74,7 @@ def _upload_section(book, rules):
         view = new[new["reason"].str.contains("확인") | (new["category"] == H.UNCATEGORIZED)]
     cols = ["date", "source", "direction", "amount", "merchant", "memo", "category", "reason", "note"]
     edited = st.data_editor(view[cols], column_config=_EDIT_COLS, hide_index=True, width="stretch",
-                            key=f"hh_new_editor_{up.name}_{only_check}",
+                            key=f"hh_new_editor_{up_key}_{only_check}",
                             height=min(480, 38 + 35 * (len(view) + 1)))
     if st.button(f"💾 {len(new)}건 가계부에 저장", type="primary", key="hh_save_new"):
         new.loc[edited.index, ["category", "note"]] = edited[["category", "note"]]
