@@ -91,7 +91,7 @@ if PROFILE.get_profile() == "본인" and not (PROFILE.data_dir() / "transactions
 import appctx
 from tabs import (tab_status, tab_input, tab_upload, tab_journal, tab_tax,
                   tab_items, tab_action, tab_sim, tab_cash,
-                  tab_report, tab_settings)
+                  tab_report, tab_household, tab_settings)
 
 with st.sidebar:
     pc1, pc2 = st.columns([2, 1])
@@ -117,6 +117,7 @@ TABS = [
     ("🧪 시뮬레이션", tab_sim),
     ("💵 현금흐름", tab_cash),
     ("📋 리포트", tab_report),
+    ("💳 가계부", tab_household),
     ("⚙️ 설정", tab_settings),
 ]
 
