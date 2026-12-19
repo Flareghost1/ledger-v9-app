@@ -23,7 +23,8 @@ SYNCED_PROFILE = "본인"
 # data/ 바로 아래 파일만 동기화 대상 (backups/ 등 하위 폴더는 제외 — 용량·복잡도 방지)
 SYNC_FILES = ["transactions.csv", "assets.csv", "accounts.csv", "action_items.csv",
               "other_income.csv", "settings.json", "asset_snapshots.csv",
-              "asset_snapshots_detail.csv", "notion_config.json"]
+              "asset_snapshots_detail.csv", "notion_config.json",
+              "household.csv", "household_rules.csv"]
 
 
 def _secret(key):
