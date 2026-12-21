@@ -88,7 +88,7 @@ def _upload_section(book, rules):
 
 
 def _summary_section(book):
-    st.markdown("##### 📊 월별 요약")
+    st.markdown("##### 📊 이번 달 요약")
     if book.empty:
         st.info("아직 가계부에 거래가 없습니다. 위에서 은행/카드 내역을 올려주세요.")
         return
@@ -103,21 +103,91 @@ def _summary_section(book):
     st.caption("카드대금·본인계좌이체·투자/저축·현금인출은 '이체'로 보고 지출·수입에서 뺍니다 "
                "(카드 내역과 은행의 카드대금 출금이 이중으로 잡히지 않도록).")
 
-    piv = H.monthly_summary(book)
-    if piv.empty or month not in piv.columns:
+    cur = H.trend_table(book[book["date"].str.startswith(month)])
+    if cur.empty:
         st.info("이 달에는 지출로 분류된 거래가 없습니다.")
         return
-    cur = piv[month]
-    cur = cur[cur != 0].sort_values(ascending=True)
-    fig = px.bar(x=cur.values, y=cur.index, orientation="h", labels={"x": "지출(원)", "y": ""},
-                 text=[f"{v:,.0f}" for v in cur.values])
-    fig.update_layout(height=max(260, 28 * len(cur) + 80), margin=dict(l=10, r=10, t=10, b=10))
-    st.plotly_chart(fig, width="stretch")
+    cur = cur.groupby("top", as_index=False)["amount"].sum()
+    cur["order"] = cur["top"].map(H.TOP_ORDER.index)
+    cur = cur.sort_values("order")
+    c = st.columns(len(cur))
+    for col, (_, r) in zip(c, cur.iterrows()):
+        col.metric(r["top"], f"{r['amount'] / 10000:,.0f}만")
 
-    with st.expander("월 × 분류 지출표"):
-        show = piv[sorted(piv.columns, reverse=True)].copy()
-        show.loc["합계"] = show.sum()
-        st.dataframe(show.style.format("{:,.0f}"), width="stretch")
+
+def _trend_section(book):
+    st.markdown("##### 📈 월별 트렌드")
+    if book.empty:
+        return
+    c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
+    tops = c1.multiselect("대분류 (여러 개 선택 가능, 비우면 전체)", H.TOP_ORDER, key="hh_trend_tops")
+    by_sub = c2.toggle("세부 분류", value=True, key="hh_trend_sub",
+                       help="대분류 안을 세부 분류별로 나눠, 어느 분야에서 늘었는지 봅니다. 같은 대분류는 같은 계열 색입니다.")
+    no_tax = c3.toggle("세금 빼기", value=True, key="hh_trend_notax",
+                       help="종합소득세처럼 한 번에 큰 금액이 나가는 세금·공과금을 빼야 다른 변화가 보입니다.")
+    months_all = sorted(book["date"].str[:7].unique())
+    n_months = c4.selectbox("기간", ["최근 6개월", "최근 12개월", "전체"], index=1, key="hh_trend_span")
+    if n_months != "전체":
+        months_all = months_all[-int(n_months.split()[1][:-2]):]
+    view = book[book["date"].str[:7].isin(months_all)]
+    if no_tax:
+        view = view[view["category"] != "세금·공과금"]
+    data = H.trend_table(view, tops=tops or None, by="sub" if by_sub else "top")
+    if data.empty:
+        st.info("선택한 대분류에 해당하는 지출이 없습니다.")
+        return
+
+    if by_sub:
+        keys = list(dict.fromkeys(k for t in H.TOP_ORDER for k in H.TOP_CATEGORIES[t] if k in set(data["key"])))
+        cmap = H.SUB_COLORS
+    else:
+        keys = [t for t in H.TOP_ORDER if t in set(data["key"])]
+        cmap = H.TOP_COLORS
+    fig = px.bar(data, x="month", y="amount", color="key", category_orders={"key": keys, "month": months_all},
+                 color_discrete_map=cmap, labels={"month": "", "amount": "지출(원)", "key": ""},
+                 custom_data=["key"])
+    totals = data.groupby("month")["amount"].sum()                      # 순지출(환불 차감)
+    tops_y = data[data["amount"] > 0].groupby("month")["amount"].sum().reindex(totals.index).fillna(0)
+    fig.add_scatter(x=totals.index, y=tops_y.values, mode="text", text=[f"{v / 10000:,.0f}만" for v in totals.values],
+                    textposition="top center", showlegend=False, hoverinfo="skip")
+    fig.update_yaxes(tickformat=",.0f")
+    fig.update_layout(barmode="relative", height=420, margin=dict(l=10, r=10, t=30, b=10),
+                      legend=dict(orientation="h", y=-0.12), hovermode="closest")
+    fig.update_traces(hovertemplate="%{x}<br>%{customdata[0]}: %{y:,.0f}원<extra></extra>", selector=dict(type="bar"))
+    ev = st.plotly_chart(fig, width="stretch", on_select="rerun", selection_mode="points", key="hh_trend_chart")
+    st.caption("막대를 누르면 아래 상세 내역이 그 달·그 분류로 좁혀집니다.")
+
+    with st.expander("월 × 카테고리 표"):
+        piv = data.pivot_table(index="key", columns="month", values="amount", aggfunc="sum", fill_value=0)
+        piv = piv.reindex([k for k in keys if k in piv.index])
+        piv.loc["합계"] = piv.sum()
+        st.dataframe(piv.style.format("{:,.0f}"), width="stretch")
+
+    # 상세 내역 — 위에서 고른 카테고리(와 막대를 눌렀다면 그 달·그 분류)로 자동 필터
+    pts = (ev or {}).get("selection", {}).get("points", []) if isinstance(ev, dict) or hasattr(ev, "get") else []
+    sel_month = sel_key = None
+    if pts:
+        sel_month, sel_key = pts[0].get("x"), (pts[0].get("customdata") or [None])[0]
+    det = view[view["group"].isin(["지출", "미분류"])].copy()
+    det["top"] = det["category"].map(H.top_of)
+    if tops:
+        det = det[det["top"].isin(tops)]
+    label = "선택한 대분류 전체" if tops else "전체 지출"
+    if sel_month:
+        det = det[det["date"].str.startswith(sel_month)]
+        label = sel_month
+    if sel_key:
+        det = det[det["category"] == sel_key] if by_sub else det[det["top"] == sel_key]
+        label += f" · {sel_key}"
+    det = det.sort_values(["date", "amount"], ascending=[False, False])
+    signed = det["amount"].where(det["direction"] == "출금", -det["amount"])
+    st.markdown(f"**상세 내역** — {label}: {len(det)}건, {signed.sum():,.0f}원")
+    st.dataframe(det[["date", "top", "category", "merchant", "amount", "direction", "source", "note"]],
+                 hide_index=True, width="stretch", height=min(420, 38 + 35 * (len(det) + 1)),
+                 column_config={
+                     "date": "날짜", "top": "대분류", "category": "분류", "merchant": "가맹점·내용",
+                     "amount": st.column_config.NumberColumn("금액(원)", format="%d"),
+                     "direction": "입/출", "source": "출처", "note": "메모"})
 
 
 def _ledger_section(book, rules):
@@ -190,5 +260,7 @@ def render(ctx):
     _upload_section(book, rules)
     st.divider()
     _summary_section(book)
+    st.divider()
+    _trend_section(book)
     st.divider()
     _ledger_section(book, rules)

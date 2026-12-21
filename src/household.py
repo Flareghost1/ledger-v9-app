@@ -39,12 +39,60 @@ RULE_COLS = ["key", "category"]
 EXPENSE_CATEGORIES = [
     "식비", "카페·간식", "마트·생활", "온라인쇼핑", "간편결제", "구독·디지털", "패션·미용", "주거·관리비", "통신",
     "교통·차량", "보험", "의료·건강", "교육·육아", "문화·여가", "여행·숙박", "경조사·기부",
-    "세금·공과금", "가족지원·용돈", "금융수수료", "개인이체", "기타지출",
+    "세금·공과금", "사회보험", "정기후원", "가족지원·용돈", "배우자 생활비", "금융수수료", "개인이체", "기타지출",
 ]
 INCOME_CATEGORIES = ["급여", "이자·배당", "환급·보험금", "기타수입"]
-TRANSFER_CATEGORIES = ["카드대금", "본인계좌이체", "투자·저축", "현금인출", "이체입금"]
+TRANSFER_CATEGORIES = ["카드대금", "본인계좌이체", "투자·저축", "빌려준 돈", "현금인출", "이체입금"]
 UNCATEGORIZED = "미분류"
 CATEGORIES = EXPENSE_CATEGORIES + INCOME_CATEGORIES + TRANSFER_CATEGORIES + [UNCATEGORIZED]
+
+
+# ── 상위 카테고리 (재무설계 FP 방식) ─────────────────────────────────────────
+# 고정지출: 매달 거의 같은 금액이 나가는 돈 / 변동지출: 생활하면서 쓰는 만큼 달라지는 돈 /
+# 비정기지출: 가끔 크게 나가는 돈. 저축·투자는 지출이 아니라 '이체' 그룹에서 따로 본다.
+TOP_CATEGORIES = {
+    "고정지출": ["주거·관리비", "통신", "보험", "사회보험", "구독·디지털", "교육·육아", "가족지원·용돈",
+             "배우자 생활비", "정기후원"],
+    "변동지출": ["식비", "카페·간식", "마트·생활", "간편결제", "온라인쇼핑", "패션·미용", "교통·차량",
+             "의료·건강", "문화·여가"],
+    "비정기지출": ["여행·숙박", "경조사·기부", "세금·공과금", "금융수수료"],
+    "기타·미분류": ["개인이체", "기타지출", "미분류"],
+}
+TOP_ORDER = list(TOP_CATEGORIES)
+TOP_COLORS = {"고정지출": "#1F3A5F", "변동지출": "#E07A1F", "비정기지출": "#8E5CC2", "기타·미분류": "#B5B5B5"}
+# 세부 분류 색: 같은 대분류는 같은 계열 색(고정=파랑, 변동=주황·빨강, 비정기=보라, 기타=회색)
+_SHADES = {
+    "고정지출": ["#0B2545", "#13315C", "#1F4E79", "#2E6DA4", "#4A8BC2", "#6FA8DC", "#93C3EA", "#B7D7F2", "#D6E8F8"],
+    "변동지출": ["#7F2704", "#A63603", "#D94801", "#F16913", "#FD8D3C", "#FDAE6B", "#C2185B", "#E57399", "#F2A7BF"],
+    "비정기지출": ["#3F007D", "#6A51A3", "#9E9AC8", "#CBC9E2"],
+    "기타·미분류": ["#636363", "#969696", "#BDBDBD"],
+}
+SUB_COLORS = {sub: _SHADES[top][i % len(_SHADES[top])]
+              for top, subs in TOP_CATEGORIES.items() for i, sub in enumerate(subs)}
+_TOP_OF = {sub: top for top, subs in TOP_CATEGORIES.items() for sub in subs}
+
+
+def top_of(category):
+    """세부 분류 → 상위 카테고리. 지출이 아닌 분류(수입·이체)는 그룹 이름을 그대로 돌려준다."""
+    if category in _TOP_OF:
+        return _TOP_OF[category]
+    return group_of(category)
+
+
+def trend_table(df, tops=None, by="top"):
+    """월 × (상위 또는 세부) 카테고리 지출 합계(long 형식: month, key, amount).
+    지출·미분류만, 환불(입금)은 빼서 순지출로 본다. tops를 주면 그 상위 카테고리만."""
+    if df.empty:
+        return pd.DataFrame(columns=["month", "key", "top", "amount"])
+    x = df[df["group"].isin(["지출", "미분류"])].copy()
+    x["top"] = x["category"].map(top_of)
+    if tops:
+        x = x[x["top"].isin(tops)]
+    x["month"] = x["date"].str[:7]
+    x["amt"] = x["amount"].where(x["direction"] == "출금", -x["amount"])
+    x["key"] = x["top"] if by == "top" else x["category"]
+    out = x.groupby(["month", "key", "top"], as_index=False)["amt"].sum().rename(columns={"amt": "amount"})
+    return out.sort_values(["month", "key"]).reset_index(drop=True)
 
 
 def group_of(category):
@@ -62,8 +110,8 @@ def group_of(category):
 KEYWORD_RULES = [
     ("카드대금", ["카드(주)", "카드주식회사", "현대카드", "신한카드", "삼성카드", "국민카드", "KB국민카드",
                 "롯데카드", "하나카드", "우리카드", "비씨카드", "BC카드", "농협카드", "NH카드", "씨티카드"]),
-    ("세금·공과금", ["국세", "지방세", "납세", "세무서", "구청", "시청", "군청", "주민센터", "국민연금",
-               "건강보험", "건보", "고용보험", "과태료", "범칙금", "등록면허", "자동차세", "재산세",
+    ("사회보험", ["국민연금", "건강보험", "건보", "고용보험", "장기요양"]),
+    ("세금·공과금", ["국세", "지방세", "납세", "세무서", "구청", "시청", "군청", "주민센터", "과태료", "범칙금", "등록면허", "자동차세", "재산세",
                "송달료", "법원", "시설관리공단", "공공시설"]),
     ("투자·저축", ["증권", "투자", "청약", "적금", "펀드", "IRP", "연금저축"]),
     ("온라인쇼핑", ["애플코리아"]),           # 애플 기기 구매(아래 'APPLE' 구독보다 먼저)
@@ -98,14 +146,14 @@ KEYWORD_RULES = [
               "엘프프로페셔널", "에스테틱", "왁싱", "뷰티", "스파", "SPA", "BEAUTY"]),
     ("주거·관리비", ["관리사무", "관리비", "아파트", "한국전력", "한전", "도시가스", "가스공사", "수도",
                "S1(", "에스원", "ADT캡스", "세콤", "월세"]),
-    ("통신", ["SKB", "SK브로드밴드", "SKT", "SK텔레콤", "KT ", "케이티", "LGU", "LG U", "LG유플러스",
+    ("통신", ["SKB", "SK브로드밴드", "SKT", "SK텔레콤", "에스케이텔레콤", "에스케이브로드밴드", "KT ", "케이티", "LGU", "LG U", "LG유플러스",
             "엘지유플러스", "헬로비전", "알뜰폰", "통신"]),
     ("교통·차량", ["주유", "SK에너지", "GS칼텍스", "S-OIL", "에쓰오일", "현대오일", "오일뱅크", "알뜰주유",
               "충전소", "주차", "하이패스", "도로공사", "택시", "카카오T", "카카오모빌리티", "TMONEY",
               "티머니", "코레일", "KORAIL", "SRT", "지하철", "버스", "고속", "쏘카", "그린카", "세차",
               "자동차", "타이어", "정비", "TESLA", "테슬라", "차저", "CHARGER", "파워큐브", "채비", "에버온",
               "환경부", "EV", "IDEMITSU", "ENEOS", "아이파킹", "모빌리티", "택시", "유페이", "공항공사"]),
-    ("보험", ["보험", "화재", "생명", "손해", "메리츠", "삼성화", "현대해상", "DB손", "KB손", "한화손",
+    ("보험", ["보험", "화재", "생명", "신한라이프", "손해", "메리츠", "삼성화", "현대해상", "DB손", "KB손", "한화손",
             "라이나", "AIA", "흥국", "동양생", "교보생", "농협생", "MG손"]),
     ("의료·건강", ["병원", "의원", "약국", "치과", "한의원", "내과", "소아과", "안과", "피부과", "정형외과",
               "이비인후과", "산부인과", "검진", "의료", "클리닉", "메디컬", "동물병원", "보청기", "건강관리협회",
@@ -125,8 +173,9 @@ KEYWORD_RULES = [
               "메리어트", "WESTIN", "웨스틴", "안다즈", "ANDAZ", "IHG", "INTERCONTINENTAL", "인터컨티넨탈",
               "조선호텔", "신라호텔", "신라스테이", "롯데호텔", "HOTERU", "RYOKAN", "료칸", "JR ", "JR CENTRAL",
               "JR KYUSHU", "RAILWAY", "DUTY FREE", "DONQUIJOTE", "돈키호테", "RENTACAR", "렌터카", "모텔", "솔비치", "레저", "RAKUTEN", "공항"]),
-    ("경조사·기부", ["유엔난민", "유니세프", "UNICEF", "월드비전", "굿네이버스", "세이브더칠드런",
-               "초록우산", "기부", "후원", "재단", "적십자", "꽃집", "플라워", "화환", "축의", "부의"]),
+    ("정기후원", ["유엔난민", "유니세프", "UNICEF", "월드비전", "굿네이버스", "세이브더칠드런",
+               "초록우산", "컴패션", "후원"]),
+    ("경조사·기부", ["기부", "재단", "적십자", "꽃집", "플라워", "화환", "축의", "부의"]),
     ("금융수수료", ["수수료", "연회비"]),
 ]
 
@@ -177,7 +226,11 @@ def suggest(merchant, memo="", direction="출금", amount=0, learned=None, sourc
     memo = str(memo or "").strip()
     key = normalize_key(merchant)
     if learned and key and key in learned:
-        return learned[key], "학습"
+        cat = learned[key]
+        # 가족에게 보내는 돈을 '가족지원' 등으로 배워도, 그 사람에게서 '받은' 돈은 지출 차감이 아니라 이체입금
+        if direction == "입금" and group_of(cat) == "지출" and _NAME_RE.match(re.sub(r"\s", "", merchant)):
+            return "이체입금", "학습된 사람에게서 받은 돈"
+        return cat, "학습"
 
     hay = f"{merchant} {memo}".upper()
     if direction == "입금":
@@ -189,12 +242,20 @@ def suggest(merchant, memo="", direction="출금", amount=0, learned=None, sourc
             return "기타수입", "계좌 인증용 소액 입금"
     elif _LOCALGOV_RE.match(merchant):
         return "세금·공과금", "지자체 납부"
-    for cat, words in KEYWORD_RULES:
-        for w in words:
-            if w.upper() in hay:
-                if direction == "입금" and group_of(cat) == "지출":
-                    return cat, f"키워드 '{w}' 환불·취소(지출에서 차감)"
-                return cat, f"키워드 '{w}'"
+    # 카드 명세서의 'PG사 - 실제가맹점'은 실제 가맹점 이름으로 먼저 찾고, 없으면 PG사 이름까지 본다
+    # (예: '한국정보통신 - 채비' → 통신이 아니라 전기차 충전)
+    hays = [hay]
+    if " - " in merchant:
+        hays = [f"{merchant.rsplit(' - ', 1)[1]} {memo}".upper(), hay]
+    for h in hays:
+        for cat, words in KEYWORD_RULES:
+            for w in words:
+                if w.upper() in h:
+                    if direction == "입금" and cat == "보험":
+                        return "환급·보험금", f"보험사 '{w}' 입금"
+                    if direction == "입금" and group_of(cat) == "지출":
+                        return cat, f"키워드 '{w}' 환불·취소(지출에서 차감)"
+                    return cat, f"키워드 '{w}'"
 
     for cat, words in MEMO_RULES:
         for w in words:
