@@ -119,26 +119,27 @@ def _trend_section(book):
     st.markdown("##### 📈 월별 트렌드")
     if book.empty:
         return
-    c1, c2, c3 = st.columns([3, 1, 1])
-    tops = c1.multiselect("상위 카테고리 (여러 개 선택 가능, 비우면 전체)", H.TOP_ORDER, key="hh_trend_tops",
-                          default=[t for t in H.TOP_ORDER if t != "세금·금융"],
-                          help="세금·금융은 종합소득세 납부처럼 한 번에 큰 금액이 나가 다른 변화가 안 보여서 기본으로 뺐습니다.")
-    by_sub = c2.toggle("세부 분류로 쌓기", value=False, key="hh_trend_sub",
-                       help="상위 카테고리 안을 세부 분류별로 나눠 봅니다.")
+    c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
+    tops = c1.multiselect("대분류 (여러 개 선택 가능, 비우면 전체)", H.TOP_ORDER, key="hh_trend_tops")
+    by_sub = c2.toggle("세부 분류", value=True, key="hh_trend_sub",
+                       help="대분류 안을 세부 분류별로 나눠, 어느 분야에서 늘었는지 봅니다. 같은 대분류는 같은 계열 색입니다.")
+    no_tax = c3.toggle("세금 빼기", value=True, key="hh_trend_notax",
+                       help="종합소득세처럼 한 번에 큰 금액이 나가는 세금·공과금을 빼야 다른 변화가 보입니다.")
     months_all = sorted(book["date"].str[:7].unique())
-    n_months = c3.selectbox("기간", ["최근 6개월", "최근 12개월", "전체"], index=1, key="hh_trend_span")
+    n_months = c4.selectbox("기간", ["최근 6개월", "최근 12개월", "전체"], index=1, key="hh_trend_span")
     if n_months != "전체":
         months_all = months_all[-int(n_months.split()[1][:-2]):]
     view = book[book["date"].str[:7].isin(months_all)]
+    if no_tax:
+        view = view[view["category"] != "세금·공과금"]
     data = H.trend_table(view, tops=tops or None, by="sub" if by_sub else "top")
     if data.empty:
-        st.info("선택한 카테고리에 해당하는 지출이 없습니다.")
+        st.info("선택한 대분류에 해당하는 지출이 없습니다.")
         return
 
     if by_sub:
         keys = list(dict.fromkeys(k for t in H.TOP_ORDER for k in H.TOP_CATEGORIES[t] if k in set(data["key"])))
-        palette = px.colors.qualitative.Safe + px.colors.qualitative.Pastel
-        cmap = {k: palette[i % len(palette)] for i, k in enumerate(keys)}
+        cmap = H.SUB_COLORS
     else:
         keys = [t for t in H.TOP_ORDER if t in set(data["key"])]
         cmap = H.TOP_COLORS
@@ -154,7 +155,7 @@ def _trend_section(book):
                       legend=dict(orientation="h", y=-0.12), hovermode="closest")
     fig.update_traces(hovertemplate="%{x}<br>%{customdata[0]}: %{y:,.0f}원<extra></extra>", selector=dict(type="bar"))
     ev = st.plotly_chart(fig, width="stretch", on_select="rerun", selection_mode="points", key="hh_trend_chart")
-    st.caption("막대를 누르면 아래 상세 내역이 그 달·그 카테고리로 좁혀집니다.")
+    st.caption("막대를 누르면 아래 상세 내역이 그 달·그 분류로 좁혀집니다.")
 
     with st.expander("월 × 카테고리 표"):
         piv = data.pivot_table(index="key", columns="month", values="amount", aggfunc="sum", fill_value=0)
@@ -171,7 +172,7 @@ def _trend_section(book):
     det["top"] = det["category"].map(H.top_of)
     if tops:
         det = det[det["top"].isin(tops)]
-    label = "선택한 카테고리 전체" if tops else "전체 지출"
+    label = "선택한 대분류 전체" if tops else "전체 지출"
     if sel_month:
         det = det[det["date"].str.startswith(sel_month)]
         label = sel_month
@@ -184,7 +185,7 @@ def _trend_section(book):
     st.dataframe(det[["date", "top", "category", "merchant", "amount", "direction", "source", "note"]],
                  hide_index=True, width="stretch", height=min(420, 38 + 35 * (len(det) + 1)),
                  column_config={
-                     "date": "날짜", "top": "상위", "category": "분류", "merchant": "가맹점·내용",
+                     "date": "날짜", "top": "대분류", "category": "분류", "merchant": "가맹점·내용",
                      "amount": st.column_config.NumberColumn("금액(원)", format="%d"),
                      "direction": "입/출", "source": "출처", "note": "메모"})
 

@@ -87,7 +87,8 @@ def test_parse_csv_cp949():
     ("이마트 분당점", "", "출금", 87400, "마트·생활"),
     ("배달의민족", "", "출금", 28500, "식비"),
     ("트립닷컴", "오픈뱅킹 이체", "출금", 91378, "여행·숙박"),
-    ("유엔난민기구", "CMS지급", "출금", 30000, "경조사·기부"),
+    ("유엔난민기구", "CMS지급", "출금", 30000, "정기후원"),
+    ("2611국민연금", "자동이체", "출금", 96000, "사회보험"),
     ("VISA 해외승인", "", "출금", 1000, "미분류"),   # 'ISA' 오탐 방지
     ("", "ATM출금", "출금", 300000, "현금인출"),
     ("토스641", "펌뱅킹 이체", "입금", 1, "기타수입"),
@@ -200,7 +201,10 @@ def test_normalize_key_strips_pg_and_fx():
 def test_every_expense_category_has_top():
     for c in H.EXPENSE_CATEGORIES + [H.UNCATEGORIZED]:
         assert H.top_of(c) in H.TOP_ORDER
-    assert H.top_of("통신") == "고정비"
+    assert H.top_of("통신") == "고정지출"
+    assert H.top_of("가족지원·용돈") == "고정지출"
+    assert H.top_of("여행·숙박") == "비정기지출"
+    assert set(H.SUB_COLORS) == set(H._TOP_OF)
     assert H.top_of("카드대금") == "이체"
     assert set(H.TOP_COLORS) == set(H.TOP_ORDER)
 
@@ -209,11 +213,10 @@ def test_trend_table_nets_refunds_and_filters(tmp_path):
     card = H.apply_suggestions(H.parse_statement(_xlsx(CARD_ROWS), "샘플카드.xlsx"))
     t = H.trend_table(card)
     by = dict(zip(t["key"], t["amount"]))
-    assert by["식비·생활"] == 5800 + 87400 + 28500
-    assert by["쇼핑·꾸밈"] == -43200                        # 환불만 있는 달
+    assert by["변동지출"] == 5800 + 87400 + 28500 - 43200  # 쿠팡 환불 차감
     assert by["기타·미분류"] == 12000
-    only = H.trend_table(card, tops=["식비·생활"], by="sub")
-    assert set(only["key"]) == {"카페·간식", "마트·생활", "식비"}
+    only = H.trend_table(card, tops=["변동지출"], by="sub")
+    assert set(only["key"]) == {"카페·간식", "마트·생활", "식비", "온라인쇼핑"}
 
 
 def test_pg_prefix_matches_real_merchant_first():
@@ -223,3 +226,9 @@ def test_pg_prefix_matches_real_merchant_first():
 
 def test_insurer_deposit_is_payout_not_negative_premium():
     assert H.suggest("메리츠홍길동", "펌뱅킹 이체", "입금", 120000)[0] == "환급·보험금"
+
+
+def test_learned_person_rule_applies_only_to_outgoing():
+    rules = {"홍길동": "가족지원·용돈"}
+    assert H.suggest("011.홍길동", "모바일", "출금", 300000, rules)[0] == "가족지원·용돈"
+    assert H.suggest("홍길동", "타행이체", "입금", 300000, rules)[0] == "이체입금"
