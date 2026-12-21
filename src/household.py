@@ -47,6 +47,51 @@ UNCATEGORIZED = "미분류"
 CATEGORIES = EXPENSE_CATEGORIES + INCOME_CATEGORIES + TRANSFER_CATEGORIES + [UNCATEGORIZED]
 
 
+# ── 상위 카테고리 ─────────────────────────────────────────────────────────
+# 지출 분류를 7개 상위 묶음으로 모은다. '고정비'는 매달 거의 같은 금액이 나가는 항목만,
+# 나머지는 '어느 분야에서 소비가 늘었나'를 보기 쉽게 생활 영역별로 나눴다.
+TOP_CATEGORIES = {
+    "고정비": ["주거·관리비", "통신", "보험", "구독·디지털", "교육·육아", "가족지원·용돈"],
+    "식비·생활": ["식비", "카페·간식", "마트·생활", "간편결제"],
+    "쇼핑·꾸밈": ["온라인쇼핑", "패션·미용"],
+    "교통·차량": ["교통·차량"],
+    "건강·의료": ["의료·건강"],
+    "여가·여행": ["문화·여가", "여행·숙박", "경조사·기부"],
+    "세금·금융": ["세금·공과금", "금융수수료"],
+    "기타·미분류": ["개인이체", "기타지출", "미분류"],
+}
+TOP_ORDER = list(TOP_CATEGORIES)
+# 색: 고정비는 진한 남색으로 고정해 바닥에 깔고, 나머지는 서로 잘 구분되는 색
+TOP_COLORS = {
+    "고정비": "#1F3A5F", "식비·생활": "#E07A1F", "쇼핑·꾸밈": "#C2408C", "교통·차량": "#2E8B57",
+    "건강·의료": "#3B9BD9", "여가·여행": "#8E5CC2", "세금·금융": "#8A8A8A", "기타·미분류": "#C9B458",
+}
+_TOP_OF = {sub: top for top, subs in TOP_CATEGORIES.items() for sub in subs}
+
+
+def top_of(category):
+    """세부 분류 → 상위 카테고리. 지출이 아닌 분류(수입·이체)는 그룹 이름을 그대로 돌려준다."""
+    if category in _TOP_OF:
+        return _TOP_OF[category]
+    return group_of(category)
+
+
+def trend_table(df, tops=None, by="top"):
+    """월 × (상위 또는 세부) 카테고리 지출 합계(long 형식: month, key, amount).
+    지출·미분류만, 환불(입금)은 빼서 순지출로 본다. tops를 주면 그 상위 카테고리만."""
+    if df.empty:
+        return pd.DataFrame(columns=["month", "key", "top", "amount"])
+    x = df[df["group"].isin(["지출", "미분류"])].copy()
+    x["top"] = x["category"].map(top_of)
+    if tops:
+        x = x[x["top"].isin(tops)]
+    x["month"] = x["date"].str[:7]
+    x["amt"] = x["amount"].where(x["direction"] == "출금", -x["amount"])
+    x["key"] = x["top"] if by == "top" else x["category"]
+    out = x.groupby(["month", "key", "top"], as_index=False)["amt"].sum().rename(columns={"amt": "amount"})
+    return out.sort_values(["month", "key"]).reset_index(drop=True)
+
+
 def group_of(category):
     if category in INCOME_CATEGORIES:
         return "수입"
@@ -98,14 +143,14 @@ KEYWORD_RULES = [
               "엘프프로페셔널", "에스테틱", "왁싱", "뷰티", "스파", "SPA", "BEAUTY"]),
     ("주거·관리비", ["관리사무", "관리비", "아파트", "한국전력", "한전", "도시가스", "가스공사", "수도",
                "S1(", "에스원", "ADT캡스", "세콤", "월세"]),
-    ("통신", ["SKB", "SK브로드밴드", "SKT", "SK텔레콤", "KT ", "케이티", "LGU", "LG U", "LG유플러스",
+    ("통신", ["SKB", "SK브로드밴드", "SKT", "SK텔레콤", "에스케이텔레콤", "에스케이브로드밴드", "KT ", "케이티", "LGU", "LG U", "LG유플러스",
             "엘지유플러스", "헬로비전", "알뜰폰", "통신"]),
     ("교통·차량", ["주유", "SK에너지", "GS칼텍스", "S-OIL", "에쓰오일", "현대오일", "오일뱅크", "알뜰주유",
               "충전소", "주차", "하이패스", "도로공사", "택시", "카카오T", "카카오모빌리티", "TMONEY",
               "티머니", "코레일", "KORAIL", "SRT", "지하철", "버스", "고속", "쏘카", "그린카", "세차",
               "자동차", "타이어", "정비", "TESLA", "테슬라", "차저", "CHARGER", "파워큐브", "채비", "에버온",
               "환경부", "EV", "IDEMITSU", "ENEOS", "아이파킹", "모빌리티", "택시", "유페이", "공항공사"]),
-    ("보험", ["보험", "화재", "생명", "손해", "메리츠", "삼성화", "현대해상", "DB손", "KB손", "한화손",
+    ("보험", ["보험", "화재", "생명", "신한라이프", "손해", "메리츠", "삼성화", "현대해상", "DB손", "KB손", "한화손",
             "라이나", "AIA", "흥국", "동양생", "교보생", "농협생", "MG손"]),
     ("의료·건강", ["병원", "의원", "약국", "치과", "한의원", "내과", "소아과", "안과", "피부과", "정형외과",
               "이비인후과", "산부인과", "검진", "의료", "클리닉", "메디컬", "동물병원", "보청기", "건강관리협회",
@@ -189,12 +234,20 @@ def suggest(merchant, memo="", direction="출금", amount=0, learned=None, sourc
             return "기타수입", "계좌 인증용 소액 입금"
     elif _LOCALGOV_RE.match(merchant):
         return "세금·공과금", "지자체 납부"
-    for cat, words in KEYWORD_RULES:
-        for w in words:
-            if w.upper() in hay:
-                if direction == "입금" and group_of(cat) == "지출":
-                    return cat, f"키워드 '{w}' 환불·취소(지출에서 차감)"
-                return cat, f"키워드 '{w}'"
+    # 카드 명세서의 'PG사 - 실제가맹점'은 실제 가맹점 이름으로 먼저 찾고, 없으면 PG사 이름까지 본다
+    # (예: '한국정보통신 - 채비' → 통신이 아니라 전기차 충전)
+    hays = [hay]
+    if " - " in merchant:
+        hays = [f"{merchant.rsplit(' - ', 1)[1]} {memo}".upper(), hay]
+    for h in hays:
+        for cat, words in KEYWORD_RULES:
+            for w in words:
+                if w.upper() in h:
+                    if direction == "입금" and cat == "보험":
+                        return "환급·보험금", f"보험사 '{w}' 입금"
+                    if direction == "입금" and group_of(cat) == "지출":
+                        return cat, f"키워드 '{w}' 환불·취소(지출에서 차감)"
+                    return cat, f"키워드 '{w}'"
 
     for cat, words in MEMO_RULES:
         for w in words:

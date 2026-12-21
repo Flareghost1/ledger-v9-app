@@ -195,3 +195,31 @@ def test_suggest_card(merchant, expected):
 def test_normalize_key_strips_pg_and_fx():
     assert H.normalize_key("KCP - 넷플릭스서비시스코리아 유한회사") == "넷플릭스서비시스코리아"
     assert H.normalize_key("BAR SAMPLE,JPY:77300.00") == "BARSAMPLE"
+
+
+def test_every_expense_category_has_top():
+    for c in H.EXPENSE_CATEGORIES + [H.UNCATEGORIZED]:
+        assert H.top_of(c) in H.TOP_ORDER
+    assert H.top_of("통신") == "고정비"
+    assert H.top_of("카드대금") == "이체"
+    assert set(H.TOP_COLORS) == set(H.TOP_ORDER)
+
+
+def test_trend_table_nets_refunds_and_filters(tmp_path):
+    card = H.apply_suggestions(H.parse_statement(_xlsx(CARD_ROWS), "샘플카드.xlsx"))
+    t = H.trend_table(card)
+    by = dict(zip(t["key"], t["amount"]))
+    assert by["식비·생활"] == 5800 + 87400 + 28500
+    assert by["쇼핑·꾸밈"] == -43200                        # 환불만 있는 달
+    assert by["기타·미분류"] == 12000
+    only = H.trend_table(card, tops=["식비·생활"], by="sub")
+    assert set(only["key"]) == {"카페·간식", "마트·생활", "식비"}
+
+
+def test_pg_prefix_matches_real_merchant_first():
+    assert H.suggest("한국정보통신 - 채비(주)", "", "출금", 9000, source="현대카드")[0] == "교통·차량"
+    assert H.suggest("토스페이먼츠 - 에스케이텔레콤(주)", "", "출금", 1000, source="현대카드")[0] == "통신"
+
+
+def test_insurer_deposit_is_payout_not_negative_premium():
+    assert H.suggest("메리츠홍길동", "펌뱅킹 이체", "입금", 120000)[0] == "환급·보험금"
