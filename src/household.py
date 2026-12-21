@@ -42,7 +42,7 @@ EXPENSE_CATEGORIES = [
     "세금·공과금", "사회보험", "정기후원", "가족지원·용돈", "배우자 생활비", "금융수수료", "개인이체", "기타지출",
 ]
 INCOME_CATEGORIES = ["급여", "이자·배당", "환급·보험금", "기타수입"]
-TRANSFER_CATEGORIES = ["카드대금", "본인계좌이체", "투자·저축", "현금인출", "이체입금"]
+TRANSFER_CATEGORIES = ["카드대금", "본인계좌이체", "투자·저축", "빌려준 돈", "현금인출", "이체입금"]
 UNCATEGORIZED = "미분류"
 CATEGORIES = EXPENSE_CATEGORIES + INCOME_CATEGORIES + TRANSFER_CATEGORIES + [UNCATEGORIZED]
 

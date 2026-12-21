@@ -232,3 +232,10 @@ def test_learned_person_rule_applies_only_to_outgoing():
     rules = {"홍길동": "가족지원·용돈"}
     assert H.suggest("011.홍길동", "모바일", "출금", 300000, rules)[0] == "가족지원·용돈"
     assert H.suggest("홍길동", "타행이체", "입금", 300000, rules)[0] == "이체입금"
+
+
+def test_loan_is_transfer_both_ways():
+    rules = {"홍길동": "빌려준 돈"}
+    assert H.group_of("빌려준 돈") == "이체"
+    assert H.suggest("홍길동", "", "출금", 1, rules)[0] == "빌려준 돈"
+    assert H.suggest("홍길동", "", "입금", 1, rules)[0] == "빌려준 돈"   # 돌려받을 때도 같은 분류
